@@ -37,16 +37,22 @@ client.on('message_create', async msg => {
     // 1. Ignora atualizações de status
     if (msg.isStatus || msg.from === 'status@broadcast') return;
 
+    // 2. Ignora mídias (áudio, vídeo, etc)
     if (msg.type !== 'chat') {
         console.log(`🚫 [Ignorado] Recebido arquivo de mídia do tipo: ${msg.type}`);
         return;
     }
-    // if (msg.from.endsWith('@g.us')) return;
-    const contact = await msg.getContact();
-    
-    
-    // Tenta pegar o nome da agenda, se não tiver, pega o nome do perfil do WhatsApp. Se falhar, usa o número.
-    const contactName = contact.name || contact.pushname || msg.from;
+
+    let contactName = msg.from; // Fallback padrão
+
+    // 3. Tenta buscar o nome do contato de forma segura
+    try {
+        const contact = await msg.getContact();
+        contactName = contact.name || contact.pushname || msg.from;
+    } catch (err) {
+        console.log(`⚠️ [Aviso] Falha ao ler perfil de ${msg.from}. Usando ID bruto para não travar.`);
+        // Ignoramos o erro do deviceWid (@lid) e deixamos o fluxo continuar
+    }
 
     console.log(`[Nova Mensagem] De: ${contactName} | Corpo: ${msg.body}`);
 
@@ -58,7 +64,7 @@ client.on('message_create', async msg => {
                 'x-api-key': 'senha-secreta-whatsapp-123'
             },
             body: JSON.stringify({
-                from: contactName, // Agora mandamos o nome limpo para o banco de dados do Influare!
+                from: contactName,
                 text: msg.body,
                 timestamp: msg.timestamp
             })
@@ -67,10 +73,10 @@ client.on('message_create', async msg => {
         if (response.ok) {
             console.log(`✅ Mensagem de ${contactName} enviada com sucesso!`);
         } else {
-            console.log('⚠️ Falha ao enviar. Status do Next.js:', response.status);
+            console.log(`⚠️ Falha ao enviar. Status do Next.js: ${response.status}`);
         }
     } catch (error) {
-        console.error('❌ Erro de conexão:', error.message);
+        console.error('❌ Erro de conexão ao tentar fazer o POST:', error.message);
     }
 });
 

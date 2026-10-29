@@ -7,7 +7,13 @@ function clientOptions(config, binding) {
             dataPath: path.join(config.dataDir, 'profiles', binding.connectionId),
         }),
         webVersionCache: { type: 'local', path: path.join(config.dataDir, 'cache') },
-        puppeteer: { headless: true, args: config.disableSandbox ? ['--no-sandbox', '--disable-setuid-sandbox'] : [] },
+        puppeteer: {
+            headless: true,
+            // The service must finish closing every session and release its lock.
+            // Puppeteer's default SIGINT handler exits Node immediately (code 130).
+            handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+            args: config.disableSandbox ? ['--no-sandbox', '--disable-setuid-sandbox'] : [],
+        },
     };
 }
 function createWhatsAppClient(config, binding) { return new Client(clientOptions(config, binding)); }

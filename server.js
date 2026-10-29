@@ -5,7 +5,7 @@ const { createTransport } = require('./src/transport');
 const { SessionManager } = require('./src/session-manager');
 const { createApp } = require('./src/app');
 const { safeErrorDetails } = require('./src/errors');
-const { createShutdown } = require('./src/shutdown');
+const { createShutdown, installShutdownSignals } = require('./src/shutdown');
 const qrcode = require('qrcode');
 
 async function main() {
@@ -28,8 +28,7 @@ async function main() {
         }));
     } });
     // Repeated Ctrl+C waits for the same cleanup rather than killing it midway.
-    process.on('SIGINT', () => shutdown.stop().catch(() => process.exit(1)));
-    process.on('SIGTERM', () => shutdown.stop().catch(() => process.exit(1)));
+    installShutdownSignals(shutdown);
     try {
         await manager.restore();
         if (shutdown.closing) return;

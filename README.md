@@ -48,6 +48,17 @@ Quedas transitórias usam delays de 2, 5 e 15 segundos; logout e falha de autent
 
 Ao usar Ctrl+C, aguarde `shutdown.completed` e o retorno ao prompt. Sinais repetidos aguardam o mesmo encerramento. Requisições HTTP pendentes são canceladas, os clientes e o servidor são fechados, e só depois o lock é liberado. Se aparecer `shutdown.timeout` ou `shutdown.failed`, o bloqueio permanece para impedir que outro processo reutilize um perfil cujo fechamento não foi confirmado. Nenhum perfil é apagado para resolver esse estado.
 
+O serviço controla SIGINT (Ctrl+C), SIGTERM e SIGHUP. Os handlers próprios do Puppeteer ficam desativados: o handler padrão de Ctrl+C encerraria o Node com código 130 antes da limpeza assíncrona e poderia deixar `service.lock` para trás. Os testes exercitam os handlers da biblioteca instalada com um processo Node simulando o Chromium, incluindo dois ciclos de iniciar/parar no mesmo diretório temporário.
+
+Para reiniciar no desenvolvimento:
+
+1. Mantenha o Influare (`npm run dev`, no outro terminal) rodando.
+2. No terminal do microserviço, pressione **Ctrl+C**. Ctrl+Z apenas suspende o processo e não libera a sessão.
+3. Aguarde `shutdown.started`, depois `shutdown.completed` e o retorno ao prompt. O encerramento tem um prazo de 15 segundos.
+4. Na pasta `influare-whatsapp`, execute novamente `node --env-file=.env server.js` e aguarde `http.listening`.
+
+Parar o processo preserva o pareamento para restauração. O botão **Desconectar WhatsApp** na aplicação revoga o vínculo e faz logout; não é necessário usá-lo para reiniciar o microserviço. Queda abrupta, SIGKILL ou falha ao fechar o Chromium ainda podem deixar o lock. Nesse caso, confirme a ausência de processos usando o volume antes de arquivar somente o lock; não apague os perfis nem `sessions.json`.
+
 `session.restore_suspended` inclui a categoria da falha. Um vínculo revogado gera `CONNECTION_DISABLED`; indisponibilidade HTTP gera `VALIDATION_HTTP_ERROR`; falhas de inicialização geram `CLIENT_INITIALIZATION_FAILED` ou uma categoria `BROWSER_*`. Inicie o Influare antes do microserviço para que a validação de restauração possa ocorrer. Reconexão e esgotamento das tentativas descrevem uma tentativa; um `session.connected` posterior pode ser de uma nova tentativa manual da mesma integração.
 
 ## Testes e limites

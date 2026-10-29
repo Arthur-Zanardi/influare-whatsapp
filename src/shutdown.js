@@ -1,5 +1,10 @@
 const { safeErrorDetails } = require('./errors');
 
+function installShutdownSignals(shutdown, target = process) {
+    const stop = () => { shutdown.stop().catch(() => target.exit(1)); };
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) target.on(signal, stop);
+}
+
 function createShutdown({ manager, registry, transport, closeHttp, logger = console.info,
     setTimer = setTimeout, clearTimer = clearTimeout, exit = code => process.exit(code) }) {
     let pending;
@@ -29,4 +34,4 @@ function createShutdown({ manager, registry, transport, closeHttp, logger = cons
     return { stop, get closing() { return Boolean(pending); } };
 }
 
-module.exports = { createShutdown };
+module.exports = { createShutdown, installShutdownSignals };

@@ -1,99 +1,52 @@
-const express = require('express');
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { loadConfig } = require('./src/config');
+const { Registry } = require('./src/registry');
+const { createWhatsAppClient } = require('./src/whatsapp-client');
+const { createTransport } = require('./src/transport');
+const { SessionManager } = require('./src/session-manager');
+const { createApp } = require('./src/app');
+const { safeErrorDetails } = require('./src/errors');
+const { createShutdown } = require('./src/shutdown');
 const qrcode = require('qrcode');
-const cors = require('cors');
 
-const app = express();
-app.use(cors()); 
-
-const client = new Client({
-    // LocalAuth cria uma pasta oculta '.wwebjs_auth' para manter a sessão salva
-    authStrategy: new LocalAuth(),
-    puppeteer: { 
-        headless: true,
-        // Flags úteis para rodar o Chromium liso no Linux
-        args: ['--no-sandbox', '--disable-setuid-sandbox']
-    } 
-});
-
-let qrCodeDataURL = null;
-let isConnected = false;
-
-// Gera o QR Code e guarda na memória
-client.on('qr', async (qr) => {
-    console.log('QR Code recebido do WhatsApp.');
-    qrCodeDataURL = await qrcode.toDataURL(qr);
-});
-
-// Confirma a autenticação
-client.on('ready', () => {
-    console.log('WhatsApp conectado com sucesso!');
-    isConnected = true;
-    qrCodeDataURL = null; 
-});
-
-// Escuta todas as mensagens recebidas
-client.on('message_create', async msg => {
-    // 1. Ignora atualizações de status
-    if (msg.isStatus || msg.from === 'status@broadcast') return;
-
-    // 2. Ignora mídias (áudio, vídeo, etc)
-    if (msg.type !== 'chat') {
-        console.log(`🚫 [Ignorado] Recebido arquivo de mídia do tipo: ${msg.type}`);
-        return;
-    }
-
-    let contactName = msg.from; // Fallback padrão
-
-    // 3. Tenta buscar o nome do contato de forma segura
+async function main() {
+    process.umask(0o077);
+    const config = loadConfig();
+    const registry = new Registry(config.dataDir);
+    await registry.acquire();
+    const transport = createTransport(config);
+    const manager = new SessionManager({ registry,
+        createClient: binding => createWhatsAppClient(config, binding),
+        toDataURL: qr => qrcode.toDataURL(qr),
+        validate: transport.validate, deliver: transport.deliver,
+    });
+    let server;
+    const shutdown = createShutdown({ manager, registry, transport, closeHttp: () => {
+        if (!server) return;
+        return new Promise((resolve, reject) => server.close(error => {
+            if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') reject(error);
+            else resolve();
+        }));
+    } });
+    // Repeated Ctrl+C waits for the same cleanup rather than killing it midway.
+    process.on('SIGINT', () => shutdown.stop().catch(() => process.exit(1)));
+    process.on('SIGTERM', () => shutdown.stop().catch(() => process.exit(1)));
     try {
-        const contact = await msg.getContact();
-        contactName = contact.name || contact.pushname || msg.from;
-    } catch (err) {
-        console.log(`⚠️ [Aviso] Falha ao ler perfil de ${msg.from}. Usando ID bruto para não travar.`);
-        // Ignoramos o erro do deviceWid (@lid) e deixamos o fluxo continuar
-    }
-
-    console.log(`[Nova Mensagem] De: ${contactName} | Corpo: ${msg.body}`);
-
-    try {
-        const response = await fetch('http://127.0.0.1:3000/api/whatsapp', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': 'senha-secreta-whatsapp-123'
-            },
-            body: JSON.stringify({
-                from: contactName,
-                text: msg.body,
-                timestamp: msg.timestamp
-            })
+        await manager.restore();
+        if (shutdown.closing) return;
+        server = createApp({ manager, apiKey: config.apiKey }).listen(config.port, config.host);
+        server.on('error', error => {
+            console.error(JSON.stringify({ event: 'http.failed', ...safeErrorDetails(error) }));
+            process.exitCode = 1;
+            shutdown.stop().catch(() => process.exit(1));
         });
+        server.on('listening', () => console.info(JSON.stringify({ event: 'http.listening', port: config.port })));
+    } catch (error) { await shutdown.stop(); throw error; }
+}
 
-        if (response.ok) {
-            console.log(`✅ Mensagem de ${contactName} enviada com sucesso!`);
-        } else {
-            console.log(`⚠️ Falha ao enviar. Status do Next.js: ${response.status}`);
-        }
-    } catch (error) {
-        console.error('❌ Erro de conexão ao tentar fazer o POST:', error.message);
-    }
-});
-
-client.initialize();
-
-// Rota que o seu front-end em Next.js vai chamar
-app.get('/api/conectar-whatsapp', (req, res) => {
-    if (isConnected) {
-        return res.json({ sucesso: true, mensagem: 'Já autenticado!' });
-    }
-    if (qrCodeDataURL) {
-        return res.json({ sucesso: true, qr: qrCodeDataURL });
-    }
-    res.json({ sucesso: false, status: 'loading', mensagem: 'Iniciando cliente, tente novamente em alguns segundos.' });
-});
-
-const PORT = 3001;
-app.listen(PORT, () => {
-    console.log(`Microsserviço do WhatsApp rodando na porta ${PORT}`);
-});
+if (require.main === module) {
+    main().catch(error => {
+        console.error(JSON.stringify({ event: 'startup.failed', ...safeErrorDetails(error) }));
+        process.exitCode = 1;
+    });
+}
+module.exports = { main };

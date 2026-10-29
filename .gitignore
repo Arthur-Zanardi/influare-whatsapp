@@ -17,3 +17,7 @@ yarn-error.log*
 # Arquivos temporários de sistema operacional
 .DS_Store
 Thumbs.db
+# Perfis e registro de sessões individuais
+.data/
+.env.*
+!.env.example
